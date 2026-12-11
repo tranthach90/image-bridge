@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Image Bridge – Điện thoại</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2563eb">
+<link rel="stylesheet" href="style.css">
+<style>
+  .wrap { padding-top: 16px; }
+  .big { width:100%; padding:16px; font-size:17px; border-radius:12px; }
+  .items { grid-template-columns:repeat(2,1fr); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Image Bridge</h1>
+  <div class="status"><span id="dot" class="dot wait"></span><span id="statusText">Đang kết nối…</span></div>
+  <div id="noId" class="card" style="display:none;margin-top:12px">
+    Hãy mở extension <b>Image Bridge</b> trên máy tính và quét mã QR bằng camera của điện thoại.
+  </div>
+
+  <div id="main" class="card" style="margin-top:12px">
+    <button id="pick" class="primary big" disabled>📷 Chọn ảnh gửi sang máy tính</button>
+    <input id="file" type="file" accept="image/*" multiple hidden>
+    <div class="row" style="margin-top:10px;justify-content:center">
+      <button id="retry" style="display:none">Kết nối lại</button>
+    </div>
+    <div class="muted" style="margin-top:10px">Ảnh từ máy tính gửi sang sẽ hiện ở dưới. Bấm <b>Lưu/Chia sẻ</b> → “Lưu hình ảnh” để lưu vào Thư viện ảnh (hoặc nhấn giữ ảnh).</div>
+  </div>
+
+  <div class="row" style="justify-content:space-between;margin-top:16px">
+    <h2 style="margin:0">Ảnh</h2><button id="clear">Xoá</button>
+  </div>
+  <div id="items" class="items"></div>
+  <div id="empty" class="empty">Chưa có ảnh nào.</div>
+  <div class="muted" style="margin-top:24px;text-align:center">Giữ trang này mở trong lúc gửi/nhận. Ảnh truyền trực tiếp giữa hai thiết bị.</div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"></script>
+<script src="transfer.js"></script>
+<script src="ui.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const list = createItemList($('items'), $('empty'));
+const target = decodeURIComponent(location.hash.slice(1));
+let peer = null, conn = null, tx = null, connecting = false;
+
+function setStatus(kind, text) { $('dot').className = 'dot ' + kind; $('statusText').textContent = text; }
+function ready(on) { $('pick').disabled = !on; $('retry').style.display = on ? 'none' : ''; }
+
+function connect() {
+  if (connecting || (conn && conn.open)) return;
+  connecting = true;
+  ready(false); $('retry').style.display = 'none';
+  setStatus('wait', 'Đang kết nối với máy tính…');
+  if (peer && !peer.destroyed) peer.destroy();
+  peer = new Peer({ debug: 1 });
+  const fail = (msg) => { connecting = false; setStatus('bad', msg); ready(false); };
+  const timer = setTimeout(() => { if (!(conn && conn.open)) fail('Không kết nối được. Kiểm tra tab Image Bridge trên máy tính còn mở.'); }, 20000);
+  peer.on('error', (e) => {
+    clearTimeout(timer);
+    console.error(e);
+    fail(e.type === 'peer-unavailable' ? 'Không tìm thấy máy tính. Hãy mở lại extension và quét mã mới.' : 'Lỗi kết nối: ' + (e.message || e.type));
+  });
+  peer.on('open', () => {
+    conn = peer.connect(target, { serialization: 'raw', reliable: true });
+    conn.on('open', () => {
+      clearTimeout(timer);
+      connecting = false;
+      tx = new ImageTransfer(conn, {
+        onProgress: (p) => list.progress(p),
+        onFile: (f) => list.complete({ ...f, dir: 'in' }),
+        onSent: (f) => list.complete({ ...f, dir: 'out' }),
+        onError: (e) => setStatus('bad', e.message),
+      });
+      setStatus('ok', 'Đã kết nối với máy tính');
+      ready(true);
+    });
+    conn.on('close', () => { connecting = false; setStatus('bad', 'Đã ngắt kết nối'); ready(false); });
+  });
+}
+
+if (!target) {
+  setStatus('bad', 'Chưa có mã kết nối');
+  $('noId').style.display = ''; $('main').style.display = 'none';
+} else {
+  connect();
+  // Khi mở lại trình duyệt sau khi khoá màn hình, tự kết nối lại
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && !(conn && conn.open)) connect();
+  });
+}
+
+$('retry').onclick = connect;
+$('pick').onclick = () => $('file').click();
+$('file').onchange = (e) => {
+  if (tx && conn && conn.open) [...e.target.files].forEach((f) => tx.sendFile(f));
+  e.target.value = '';
+};
+$('clear').onclick = () => list.clear();
+</script>
+</body>
+</html>
